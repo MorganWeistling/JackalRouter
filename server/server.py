@@ -166,7 +166,10 @@ def apply_proxy_mark(sock: socket.socket, mark: int) -> None:
 
 
 def connect_to_proxy(host: str, port: int, timeout: float) -> socket.socket:
-    """socket.create_connection, но с routing_mark прокси (см. proxy_routing_mark)."""
+    """Соединение с прокси ТЕМ ЖЕ путём, каким ходит трафик устройств: через
+    туннель XRay (цепочка SOCKS5) либо напрямую с routing_mark (AmneziaWG)."""
+    if tunnel_socks():
+        return socks_chain_connect(host, port, timeout)
     mark = proxy_routing_mark()
     if not mark:
         return socket.create_connection((host, port), timeout=timeout)
@@ -312,7 +315,8 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
                       udp_supported: bool = True, block_quic: bool = False,
                       dns_mode: str = "tcp53", dns_server: str = PROXY_DNS_IP,
                       fast_relay: bool = False, fast_udp: bool = False,
-                      dns_optimistic: bool = False, routing_mark: int = 0) -> dict:
+                      dns_optimistic: bool = False, routing_mark: int = 0,
+                      tunnel_socks_addr: tuple = ()) -> dict:
     # fast_udp — UDP тоже через ретранслятор. Только поверх fast_relay и только
     # для прокси, у которого UDP ASSOCIATE вообще работает.
     fast_udp = fast_udp and fast_relay and udp_supported
@@ -403,6 +407,10 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
     # долетает уже готовый IP. Стоит последним, чтобы все правила выше
     # (direct/block по домену) успели отработать на оригинальном домене.
     route_rules.append({"action": "resolve", "strategy": "ipv4_only"})
+    if tunnel_socks_addr:
+        # У ретранслятора UDP идёт своим сокетом мимо цепочки, поэтому
+        # в туннеле XRay UDP несёт сам sing-box — через detour на tunnel-out.
+        fast_udp = False
     if fast_relay and not fast_udp:
         route_rules.append({"network": "udp", "outbound": "proxy"})
 
@@ -437,6 +445,10 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
         # Путь до прокси — через AmneziaWG (см. awg_*). Ретранслятор и пробы
         # берут метку отсюда же.
         socks_out["routing_mark"] = routing_mark
+    if tunnel_socks_addr:
+        # Путь до прокси — через туннель XRay: соединение к прокси sing-box
+        # открывает не сам, а через локальный вход xray (detour).
+        socks_out["detour"] = "tunnel-out"
 
     # "proxy" остаётся первым и с настоящим адресом апстрима: его читают
     # read_active_proxy, /status, update.py и локальные патчи (routing_mark).
@@ -447,6 +459,9 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
         if user and password:
             fast_out.update(username=user, password=password)
         outbounds.append(fast_out)
+    if tunnel_socks_addr:
+        outbounds.append({"type": "socks", "tag": "tunnel-out", "version": "5",
+                          "server": tunnel_socks_addr[0], "server_port": int(tunnel_socks_addr[1])})
     outbounds += [
         {"type": "direct", "tag": "direct"},
         {"type": "block",  "tag": "block"},
@@ -496,14 +511,29 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
     }
 
 
-def make_singbox_bypass_conf() -> dict:
-    """Конфиг для режима БЕЗ прокси — весь трафик идёт напрямую через WAN.
-    DNS перехватывается TPROXY (iptables), но резолвится напрямую без FakeIP."""
+def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = ()) -> dict:
+    """Конфиг для режима БЕЗ прокси. Если включён туннель Amnezia, трафик
+    устройств идёт в него (и IP у них будет от сервера Amnezia); иначе — прямо
+    через WAN. DNS перехватывается TPROXY, резолвится тем же путём, без FakeIP."""
+    direct = {"type": "direct", "tag": "direct"}
+    if routing_mark:
+        direct["routing_mark"] = routing_mark       # AmneziaWG: метка → таблица 200
+    outbounds = [direct, {"type": "block", "tag": "block"}]
+    final = "direct"
+    dns_detour = "direct"
+    if tunnel_socks_addr:
+        outbounds.insert(0, {"type": "socks", "tag": "tunnel-out", "version": "5",
+                             "server": tunnel_socks_addr[0],
+                             "server_port": int(tunnel_socks_addr[1])})
+        final = dns_detour = "tunnel-out"
     return {
         "log": {"level": "info"},
         "dns": {
             "servers": [
-                {"type": "tcp", "tag": "direct-dns", "server": "8.8.8.8"},
+                # Резолвер идёт тем же путём, что и трафик: иначе при включённом
+                # туннеле DNS утекал бы мимо него, с реального IP коробки.
+                {"type": "tcp", "tag": "direct-dns", "server": DIRECT_DNS_IP,
+                 "detour": dns_detour},
             ],
             "rules": [
                 {"query_type": [64, 65], "action": "reject"},
@@ -517,10 +547,7 @@ def make_singbox_bypass_conf() -> dict:
             "listen": "0.0.0.0",
             "listen_port": SINGBOX_PORT,
         }],
-        "outbounds": [
-            {"type": "direct", "tag": "direct"},
-            {"type": "block",  "tag": "block"},
-        ],
+        "outbounds": outbounds,
         "route": {
             "default_domain_resolver": "direct-dns",
             "rules": [
@@ -528,7 +555,7 @@ def make_singbox_bypass_conf() -> dict:
                 {"protocol": "dns", "action": "hijack-dns"},
                 {"ip_is_private": True, "outbound": "direct"},
             ],
-            "final": "direct",
+            "final": final,
         },
         "experimental": {
             "cache_file": {
@@ -596,11 +623,13 @@ def write_singbox_conf(ip: str, port: int, user: str, password: str,
             ip, port, user, password, PROBE_TIMEOUT, pipelined=True))
     dns_optimistic = singbox_has_dns_optimistic()
     routing_mark = awg_routing_mark()
+    tunnel_addr = tunnel_socks()
     os.makedirs(os.path.dirname(SINGBOX_CONF), exist_ok=True)
     conf = make_singbox_conf(ip, port, user, password, udp_supported=udp_supported,
                              block_quic=block_quic, dns_mode=dns_mode, dns_server=dns_server,
                              fast_relay=fast_relay, fast_udp=fast_udp,
-                             dns_optimistic=dns_optimistic, routing_mark=routing_mark)
+                             dns_optimistic=dns_optimistic, routing_mark=routing_mark,
+                             tunnel_socks_addr=tunnel_addr)
     with open(SINGBOX_CONF, "w") as f:
         json.dump(conf, f, indent=2)
     # Запоминаем именно ВЫБОР пользователя, а не итоговую блокировку.
@@ -609,7 +638,8 @@ def write_singbox_conf(ip: str, port: int, user: str, password: str,
              f"block_quic={block_quic}  effective_block_quic={block_quic or not udp_supported}  "
              f"dns={dns_mode}:{dns_server}  fast_relay={fast_relay}  "
              f"fast_udp={bool(fast_udp and fast_relay and udp_supported)}  "
-             f"dns_optimistic={dns_optimistic}  awg_mark={routing_mark}")
+             f"dns_optimistic={dns_optimistic}  awg_mark={routing_mark}  "
+             f"tunnel={'xray' if tunnel_addr else ('awg' if routing_mark else 'нет')}")
 
 
 def ensure_singbox_conf_compat() -> None:
@@ -632,12 +662,15 @@ def ensure_singbox_conf_compat() -> None:
 
 
 def write_singbox_bypass_conf():
-    """Пишет bypass-конфиг (без прокси, весь трафик прямо)."""
+    """Пишет bypass-конфиг (без прокси). Туннель Amnezia, если включён,
+    раздаётся устройствам."""
     os.makedirs(os.path.dirname(SINGBOX_CONF), exist_ok=True)
-    conf = make_singbox_bypass_conf()
+    mark, tunnel_addr = awg_routing_mark(), tunnel_socks()
+    conf = make_singbox_bypass_conf(routing_mark=mark, tunnel_socks_addr=tunnel_addr)
     with open(SINGBOX_CONF, "w") as f:
         json.dump(conf, f, indent=2)
-    log.info(f"Записан {SINGBOX_CONF}  (bypass режим, прокси отключен)")
+    log.info(f"Записан {SINGBOX_CONF}  (bypass режим, прокси отключен, "
+             f"туннель={'xray' if tunnel_addr else ('awg' if mark else 'нет')})")
 
 
 # ── iptables (TProxy) ─────────────────────────────────────────────────────────
@@ -827,11 +860,27 @@ def http_get_via_socks(host: str, port: int, user: str, password: str,
                f"Accept: application/json\r\n\r\n")
         s.sendall(req.encode())
         buf = b""
+        need = None                       # сколько байт тела ждём (Content-Length)
         while True:
             chunk = s.recv(4096)
             if not chunk:
                 break
             buf += chunk
+            sep = buf.find(b"\r\n\r\n")
+            if need is None and sep >= 0:
+                for line in buf[:sep].split(b"\r\n")[1:]:
+                    name, _, value = line.partition(b":")
+                    if name.strip().lower() == b"content-length":
+                        try:
+                            need = int(value.strip())
+                        except ValueError:
+                            need = None
+                        break
+            # Ждать EOF нельзя: закрытие соединения доходит до нас не всегда —
+            # ни от прокси, ни через туннель XRay, — и целый ответ превращался
+            # в «timed out». Как только тело получено целиком, выходим сами.
+            if need is not None and sep >= 0 and len(buf) - sep - 4 >= need:
+                break
             if len(buf) > 65536:
                 break
         sep = buf.find(b"\r\n\r\n")
@@ -1264,6 +1313,8 @@ class FastRelay:
         with open(SINGBOX_CONF) as f:
             conf = json.load(f)
         fast, fast_udp = config_fast_paths(conf)
+        chain = next(((ob["server"], int(ob["server_port"])) for ob in conf.get("outbounds", [])
+                      if ob.get("tag") == "tunnel-out" and ob.get("type") == "socks"), ())
         for ob in conf.get("outbounds", []):
             if ob.get("tag") == "proxy":
                 up = {
@@ -1276,6 +1327,9 @@ class FastRelay:
                     "mark":     routing_mark_of(ob),
                     "fast":     fast,
                     "udp":      fast_udp,
+                    # Туннель XRay: до прокси идём не напрямую, а через его
+                    # локальный вход — тем же путём, что и sing-box.
+                    "chain":    chain,
                 }
                 self._upstream = (mtime, up)
                 return up
@@ -1297,6 +1351,8 @@ class FastRelay:
         return ip
 
     async def open_upstream(self, up: dict):
+        if up.get("chain"):
+            return await self.open_upstream_chained(up)
         ip = await self.resolve(up["server"])
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
@@ -1309,6 +1365,35 @@ class FastRelay:
             s.close()
             raise
         return await asyncio.open_connection(sock=s, limit=FAST_CHUNK)
+
+    async def open_upstream_chained(self, up: dict):
+        """Соединение с прокси через локальный вход XRay (SOCKS5 без авторизации).
+        Петли нет: вход слушает loopback, а наружу ходит уже сам xray."""
+        host, port = up["chain"]
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port, limit=FAST_CHUNK), FAST_CONNECT_TIMEOUT)
+        try:
+            writer.write(b"\x05\x01\x00")
+            await writer.drain()
+            g = await asyncio.wait_for(reader.readexactly(2), FAST_CONNECT_TIMEOUT)
+            if g[0] != 5 or g[1] != 0:
+                raise OSError(f"xray не принял SOCKS5 (метод {g[1]})")
+            h = up["server"].encode()
+            writer.write(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack("!H", up["port"]))
+            await writer.drain()
+            head = await asyncio.wait_for(reader.readexactly(4), FAST_CONNECT_TIMEOUT)
+            if head[1] != 0:
+                raise OSError(f"туннель не дотянулся до прокси (код {head[1]})")
+            if head[3] == 1:
+                await reader.readexactly(6)
+            elif head[3] == 4:
+                await reader.readexactly(18)
+            elif head[3] == 3:
+                await reader.readexactly((await reader.readexactly(1))[0] + 2)
+            return reader, writer
+        except BaseException:
+            writer.close()
+            raise
 
     @staticmethod
     async def read_replies(reader, has_auth: bool):
@@ -1974,43 +2059,82 @@ def awg_enabled() -> bool:
 
 
 def awg_routing_mark() -> int:
-    return AWG_MARK if awg_enabled() else 0
+    """Метка ставится только для туннеля AmneziaWG: у XRay путь идёт цепочкой
+    через локальный вход, а не политикой маршрутизации."""
+    return AWG_MARK if awg_enabled() and profile_kind(read_state().get("awg_profile", "")) != "xray" else 0
 
 
 # Экспорт Amnezia (.vpn) — "vpn://" + base64url(4 байта длины + zlib(JSON)).
 # Внутри список контейнеров; нас интересует тот, где лежит AmneziaWG: его
 # last_config — это JSON, а сам конфиг интерфейса в поле "config".
-AWG_VPN_CONTAINERS = ("amnezia-awg", "amnezia-wireguard")
+AWG_VPN_CONTAINERS  = ("amnezia-awg", "amnezia-wireguard")
+XRAY_VPN_CONTAINERS = ("amnezia-xray", "amnezia-vless", "amnezia-trojan", "amnezia-shadowsocks")
+
+# Туннель второго типа: Amnezia с протоколом XRay (VLESS, в т.ч. REALITY).
+# Его поднимает не ядро, а xray-core: локальный SOCKS5-вход, через который
+# ходят sing-box, ускоритель и пробы. Проверено на живой коробке: REALITY из
+# Amnezia sing-box 1.14 не принимает (сервер отдаёт запасной сертификат), а
+# родной xray подключается, поэтому для таких профилей нужен именно он.
+XRAY_BIN          = "/usr/local/bin/xray"
+XRAY_DIR          = "/etc/jackalrouter"
+XRAY_PROFILES_DIR = XRAY_DIR + "/xray-profiles"
+XRAY_CONF         = XRAY_DIR + "/xray.json"
+XRAY_UNIT         = "jackal-xray.service"
+XRAY_SOCKS_PORT   = 7896
+XRAY_UNIT_FILE    = f"""[Unit]
+Description=JackalRouter: XRay tunnel to the proxy (Amnezia profile)
+After=network-online.target
+Wants=network-online.target
+Before=sing-box.service
+
+[Service]
+Type=simple
+ExecStart={XRAY_BIN} run -c {XRAY_CONF}
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+"""
 
 
-def awg_from_vpn(text: str) -> str:
-    """Конфиг AmneziaWG из файла .vpn. Обычный .conf возвращается как есть."""
+def tunnel_from_vpn(text: str):
+    """(тип, данные) из файла Amnezia: ("awg", текст .conf) или ("xray", конфиг).
+    Обычный .conf возвращается как ("awg", текст)."""
     raw = text.strip()
     if not raw.startswith("vpn://"):
-        return text
+        return "awg", text
     try:
         blob = base64.urlsafe_b64decode(raw[6:] + "=" * (-len(raw[6:]) % 4))
         data = json.loads(zlib.decompress(blob[4:]))       # первые 4 байта — размер
     except Exception as e:
         raise ValueError(f"файл .vpn не читается ({type(e).__name__})")
     found = []
+    note = f" ({data['description']})" if data.get("description") else ""
     for cont in data.get("containers", []):
         name = cont.get("container", "")
         found.append(name)
-        if name not in AWG_VPN_CONTAINERS:
-            continue
-        for key in ("awg", "wireguard"):
-            try:
-                conf = json.loads((cont.get(key) or {}).get("last_config", "")).get("config", "")
-            except Exception:
-                conf = ""
-            if conf.strip():
-                log.info(f"AWG: из .vpn взят контейнер {name!r}"
-                         + (f" ({data['description']})" if data.get("description") else ""))
-                return conf
-    raise ValueError("в файле .vpn нет конфига AmneziaWG"
-                     + (f"; там {', '.join(found)}" if found else "")
-                     + ". Экспортируйте из Amnezia профиль AmneziaWG (AWG)")
+        if name in AWG_VPN_CONTAINERS:
+            for key in ("awg", "wireguard"):
+                try:
+                    conf = json.loads((cont.get(key) or {}).get("last_config", "")).get("config", "")
+                except Exception:
+                    conf = ""
+                if conf.strip():
+                    log.info(f"туннель: из .vpn взят контейнер {name!r}{note}")
+                    return "awg", conf
+        if name in XRAY_VPN_CONTAINERS:
+            for key in ("xray", "vless", "trojan", "shadowsocks"):
+                try:
+                    cfg = json.loads((cont.get(key) or {}).get("last_config", ""))
+                except Exception:
+                    cfg = None
+                if isinstance(cfg, dict) and cfg.get("outbounds"):
+                    log.info(f"туннель: из .vpn взят контейнер {name!r}{note}")
+                    return "xray", cfg
+    raise ValueError("в файле .vpn нет ни AmneziaWG, ни XRay"
+                     + (f"; там {', '.join(found)}" if found else ""))
 
 
 def awg_parse(text: str) -> list:
@@ -2114,6 +2238,151 @@ def awg_validate(text: str) -> None:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
 
+def xray_installed() -> bool:
+    return os.path.exists(XRAY_BIN)
+
+
+def xray_profile_path(name: str) -> str:
+    if not AWG_NAME_RE.fullmatch(name or ""):
+        raise ValueError("имя профиля: буквы, цифры, _ . - (до 32 символов)")
+    return os.path.join(XRAY_PROFILES_DIR, f"{name}.json")
+
+
+def xray_profile_names() -> list:
+    try:
+        return sorted(f[:-5] for f in os.listdir(XRAY_PROFILES_DIR)
+                      if f.endswith(".json") and AWG_NAME_RE.fullmatch(f[:-5]))
+    except FileNotFoundError:
+        return []
+
+
+def xray_validate(cfg: dict) -> None:
+    obs = cfg.get("outbounds") if isinstance(cfg, dict) else None
+    if not obs or not isinstance(obs, list):
+        raise ValueError("в конфиге XRay нет outbounds")
+    ob = obs[0]
+    if not ob.get("protocol"):
+        raise ValueError("в конфиге XRay у outbound нет protocol")
+    if not xray_installed():
+        raise ValueError(f"xray не установлен на сервере ({XRAY_BIN}) — "
+                         "поставьте его или используйте профиль AmneziaWG")
+
+
+def xray_summary(cfg: dict) -> dict:
+    """Куда ходит туннель — без ключей."""
+    try:
+        ob = cfg["outbounds"][0]
+        proto = ob.get("protocol", "?")
+        st = ob.get("streamSettings", {}) or {}
+        sec = st.get("security") or "без TLS"
+        srv = (ob.get("settings", {}).get("vnext") or ob.get("settings", {}).get("servers") or [{}])[0]
+        host, port = srv.get("address", "?"), srv.get("port", "?")
+        return {"endpoint": f"{host}:{port}", "address": f"{proto}/{sec}"}
+    except Exception:
+        return {"endpoint": "?", "address": "?"}
+
+
+def xray_write_conf(profile: str) -> None:
+    """Боевой конфиг xray: только наш локальный SOCKS5-вход + outbounds профиля."""
+    with open(xray_profile_path(profile), encoding="utf-8") as f:
+        cfg = json.load(f)
+    conf = {
+        "log": {"loglevel": "warning"},
+        # Слушаем только loopback: через этот вход ходят sing-box, ускоритель и пробы.
+        "inbounds": [{"listen": "127.0.0.1", "port": XRAY_SOCKS_PORT, "protocol": "socks",
+                      "settings": {"udp": True}}],
+        "outbounds": cfg["outbounds"],
+    }
+    _write_private(XRAY_CONF, json.dumps(conf, indent=2))
+
+
+def xray_ensure_unit() -> None:
+    path = f"/etc/systemd/system/{XRAY_UNIT}"
+    if os.path.exists(path) and open(path, encoding="utf-8").read() == XRAY_UNIT_FILE:
+        return
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(XRAY_UNIT_FILE)
+    run("systemctl daemon-reload")
+
+
+def xray_start(profile: str) -> None:
+    if not xray_installed():
+        raise RuntimeError(f"xray не установлен на сервере ({XRAY_BIN})")
+    xray_write_conf(profile)
+    xray_ensure_unit()
+    run(f"systemctl enable {XRAY_UNIT} -q")
+    code, _, err = run(f"systemctl restart {XRAY_UNIT}")
+    if code != 0:
+        tail = run(f"journalctl -u {XRAY_UNIT} -n 5 --no-pager -o cat")[1]
+        raise RuntimeError(f"xray не запустился: {(tail or err)[-300:]}")
+    for _ in range(20):                       # ждём, пока поднимется локальный вход
+        try:
+            socket.create_connection(("127.0.0.1", XRAY_SOCKS_PORT), timeout=1).close()
+            return
+        except OSError:
+            time.sleep(0.25)
+    raise RuntimeError(f"xray не открыл локальный вход 127.0.0.1:{XRAY_SOCKS_PORT}")
+
+
+def xray_stop() -> None:
+    run(f"systemctl disable --now {XRAY_UNIT} -q")
+
+
+def profile_kind(name: str) -> str:
+    """Тип профиля по тому, где он лежит: "awg", "xray" или "" (нет такого)."""
+    if not name:
+        return ""
+    try:
+        if os.path.exists(awg_profile_path(name)):
+            return "awg"
+        if os.path.exists(xray_profile_path(name)):
+            return "xray"
+    except ValueError:
+        pass
+    return ""
+
+
+def tunnel_kind() -> str:
+    """Тип включённого туннеля: "awg", "xray" или "" (выключен)."""
+    if not awg_enabled():
+        return ""
+    return profile_kind(read_state().get("awg_profile", ""))
+
+
+def tunnel_socks() -> tuple:
+    """(host, port) локального входа XRay, если туннель этого типа включён."""
+    if tunnel_kind() != "xray":
+        return ()
+    return ("127.0.0.1", XRAY_SOCKS_PORT)
+
+
+def socks_chain_connect(host: str, port: int, timeout: float) -> socket.socket:
+    """Соединение с host:port через локальный вход XRay (SOCKS5 без авторизации)."""
+    chain_host, chain_port = tunnel_socks()
+    s = socket.create_connection((chain_host, chain_port), timeout=timeout)
+    try:
+        s.settimeout(timeout)
+        s.sendall(b"\x05\x01\x00")
+        g = _recv_exact(s, 2, timeout)
+        if g[0] != 5 or g[1] != 0:
+            raise OSError(f"xray не принял SOCKS5 (метод {g[1]})")
+        h = host.encode()
+        s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack("!H", port))
+        r = _recv_exact(s, 4, timeout)
+        if r[1] != 0:
+            raise OSError(f"туннель не дотянулся до {host}:{port} (код {r[1]})")
+        if r[3] == 1:
+            _recv_exact(s, 6, timeout)
+        elif r[3] == 4:
+            _recv_exact(s, 18, timeout)
+        elif r[3] == 3:
+            _recv_exact(s, _recv_exact(s, 1, timeout)[0] + 2, timeout)
+        return s
+    except BaseException:
+        s.close()
+        raise
+
+
 def awg_profile_path(name: str) -> str:
     if not AWG_NAME_RE.fullmatch(name or ""):
         raise ValueError("имя профиля: буквы, цифры, _ . - (до 32 символов)")
@@ -2180,14 +2449,28 @@ def awg_status() -> dict:
     if installed:
         awg_adopt_existing()
     active = read_state().get("awg_profile", "")
+    kind = tunnel_kind()
     profiles = []
     for name in awg_profile_names():
         try:
             text = open(awg_profile_path(name), encoding="utf-8").read()
         except OSError:
             continue
-        profiles.append(dict(awg_summary(text), name=name, active=name == active))
-    service = run(f"systemctl is-active {AWG_UNIT}")[1].strip() if installed else "missing"
+        profiles.append(dict(awg_summary(text), name=name, kind="awg", active=name == active))
+    for name in xray_profile_names():
+        try:
+            with open(xray_profile_path(name), encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, ValueError):
+            continue
+        profiles.append(dict(xray_summary(cfg), name=name, kind="xray", active=name == active))
+    profiles.sort(key=lambda x: x["name"])
+    # Служба та, что относится к типу активного профиля: иначе панель показала бы
+    # "missing" на коробке, где AmneziaWG нет, а профиль XRay есть.
+    if profile_kind(active) == "xray":
+        service = run(f"systemctl is-active {XRAY_UNIT}")[1].strip()
+    else:
+        service = run(f"systemctl is-active {AWG_UNIT}")[1].strip() if installed else "missing"
     rule_ok = f"lookup {AWG_TABLE}" in run(f"ip rule show pref {AWG_RULE_PREF}")[1]
     route_ok = f"dev {AWG_IFACE}" in run(f"ip route show table {AWG_TABLE}")[1]
     mark_in_config = False
@@ -2197,9 +2480,28 @@ def awg_status() -> dict:
             if ob.get("tag") == "proxy")) == AWG_MARK
     except Exception:
         pass
-    return dict(awg_runtime() if service == "active" else {"handshake_age": None, "rx": 0, "tx": 0, "endpoint": ""},
-                installed=installed, enabled=awg_enabled(), service=service, profile=active,
-                profiles=profiles, route_ok=rule_ok and route_ok, mark_in_config=mark_in_config)
+    runtime = (awg_runtime() if profile_kind(active) != "xray" and service == "active"
+               else {"handshake_age": None, "rx": 0, "tx": 0, "endpoint": ""})
+    if profile_kind(active) == "xray":
+        # У XRay нет рукопожатия как у WireGuard: «живость» — это открытый
+        # локальный вход и путь к нему в конфиге sing-box, а не маршруты и метки.
+        rule_ok = route_ok = service == "active"
+        try:
+            conf = json.load(open(SINGBOX_CONF))
+            pob = next((ob for ob in conf.get("outbounds", []) if ob.get("tag") == "proxy"), None)
+            mark_in_config = ((pob or {}).get("detour") == "tunnel-out"
+                              or conf.get("route", {}).get("final") == "tunnel-out")
+        except Exception:
+            mark_in_config = False
+        try:
+            with open(xray_profile_path(active), encoding="utf-8") as f:
+                runtime["endpoint"] = xray_summary(json.load(f))["endpoint"]
+        except Exception:
+            pass
+    return dict(runtime, installed=installed or xray_installed(), enabled=awg_enabled(),
+                service=service, profile=active, kind=kind, profiles=profiles,
+                awg_installed=installed, xray_installed=xray_installed(),
+                route_ok=rule_ok and route_ok, mark_in_config=mark_in_config)
 
 
 def awg_reroute_singbox() -> dict:
@@ -2208,7 +2510,13 @@ def awg_reroute_singbox() -> dict:
     try:
         p = read_active_proxy()
     except Exception:
-        return {"regenerated": False}
+        # Прокси не задан (нажат Stop): переписываем bypass-конфиг — там теперь
+        # решается, идёт ли трафик устройств в туннель или напрямую.
+        write_singbox_bypass_conf()
+        code, _, err = run("systemctl restart sing-box")
+        if code != 0:
+            raise RuntimeError(f"sing-box не перезапустился: {err[-200:]}")
+        return {"regenerated": True, "mode": "bypass"}
     caps = probe_proxy(p["ip"], p["port"], p["user"], p["password"])
     write_singbox_conf(p["ip"], p["port"], p["user"], p["password"],
                        udp_supported=caps["udp_supported"], block_quic=read_quic_pref(),
@@ -2222,16 +2530,41 @@ def awg_reroute_singbox() -> dict:
 
 def _awg_proxy_reachable() -> Tuple[bool, str]:
     """Через поднятый туннель до прокси достучаться можно? Заодно это первый
-    трафик в туннель — он и запускает рукопожатие."""
+    трафик в туннель — он и запускает рукопожатие.
+
+    Проверяем не только TCP-соединение, но и ОТВЕТ прокси на приветствие SOCKS5:
+    в туннеле XRay ответ на CONNECT приходит мгновенно (xray отвечает до того,
+    как дозвонится до цели), поэтому одно соединение ничего не доказывает. Байты
+    от прокси — единственное доказательство, что туннель реально несёт трафик.
+    Цель не выбираем: приветствие не зависит от правил провайдера по портам.
+    Попыток несколько — первое соединение через только что поднятый туннель
+    иногда отваливается, пока тот не прогрелся."""
     try:
         p = read_active_proxy()
     except Exception:
         return True, ""                  # прокси не задан — проверять нечего
-    try:
-        connect_to_proxy(p["ip"], p["port"], AWG_CONNECT_TIMEOUT).close()
-        return True, ""
-    except OSError as e:
-        return False, f"{p['ip']}:{p['port']}: {e}"
+    methods = b"\x02" if p["user"] and p["password"] else b"\x00"
+    last = ""
+    for attempt in range(3):
+        s = None
+        try:
+            s = connect_to_proxy(p["ip"], p["port"], AWG_CONNECT_TIMEOUT)
+            s.settimeout(AWG_CONNECT_TIMEOUT)
+            s.sendall(b"\x05" + bytes([len(methods)]) + methods)
+            resp = _recv_exact(s, 2, AWG_CONNECT_TIMEOUT)
+            if resp[0] != 5:
+                raise OSError("ответ не похож на SOCKS5")
+            if resp[1] == 0xFF:
+                raise OSError("прокси отверг способ авторизации")
+            return True, ""
+        except (OSError, EOFError) as e:
+            last = f"{p['ip']}:{p['port']}: {e}"
+            if attempt < 2:
+                time.sleep(0.7)
+        finally:
+            if s is not None:
+                s.close()
+    return False, last
 
 
 def awg_start(profile: str) -> None:
@@ -2252,16 +2585,39 @@ def awg_stop() -> None:
     run(f"systemctl disable --now {AWG_UNIT} -q")
 
 
-def awg_enable(profile: str = "") -> dict:
-    if not awg_installed():
-        raise RuntimeError("AmneziaWG не установлен на сервере (нет awg / awg-quick)")
-    with _awg_lock:
-        awg_adopt_existing()
-        profile = profile or read_state().get("awg_profile", "")
-        if not profile or not os.path.exists(awg_profile_path(profile)):
-            raise ValueError("не выбран профиль AmneziaWG — добавьте его")
-        was, prev = awg_enabled(), read_state().get("awg_profile", "")
+def tunnel_start(profile: str) -> str:
+    """Поднимает туннель нужного типа и гасит второй. Возвращает тип."""
+    kind = profile_kind(profile)
+    if kind == "awg":
+        xray_stop()
         awg_start(profile)
+    elif kind == "xray":
+        awg_stop()
+        xray_start(profile)
+    else:
+        raise ValueError(f"профиля {profile!r} нет")
+    return kind
+
+
+def tunnel_stop() -> None:
+    awg_stop()
+    xray_stop()
+
+
+def awg_enable(profile: str = "") -> dict:
+    with _awg_lock:
+        if awg_installed():
+            awg_adopt_existing()
+        profile = profile or read_state().get("awg_profile", "")
+        kind = profile_kind(profile)
+        if not kind:
+            raise ValueError("не выбран профиль туннеля — добавьте его")
+        if kind == "awg" and not awg_installed():
+            raise RuntimeError("AmneziaWG не установлен на сервере (нет awg / awg-quick)")
+        if kind == "xray" and not xray_installed():
+            raise RuntimeError(f"xray не установлен на сервере ({XRAY_BIN})")
+        was, prev = awg_enabled(), read_state().get("awg_profile", "")
+        tunnel_start(profile)
         # Метку ставим только сейчас: пробы и проверка ниже должны идти в туннель.
         write_state(awg_enabled=True, awg_profile=profile)
         ok, why = _awg_proxy_reachable()
@@ -2269,15 +2625,15 @@ def awg_enable(profile: str = "") -> dict:
             # Сервер AmneziaWG недоступен или профиль не тот — возвращаем как было,
             # иначе весь трафик к прокси ушёл бы в неработающий туннель.
             write_state(awg_enabled=was, awg_profile=prev)
-            if was and prev and prev != profile and os.path.exists(awg_profile_path(prev)):
-                awg_start(prev)
+            if was and prev and prev != profile and profile_kind(prev):
+                tunnel_start(prev)
             elif not was:
-                awg_stop()
+                tunnel_stop()
             raise RuntimeError(f"через туннель с профилем {profile!r} прокси недоступен "
                                f"({why}) — оставлено как было")
         result = awg_reroute_singbox()
-    log.info(f"AWG: включён, профиль {profile!r}")
-    return dict(result, runtime=awg_runtime())
+    log.info(f"туннель включён: {kind}, профиль {profile!r}")
+    return dict(result, runtime=awg_runtime() if kind == "awg" else {})
 
 
 def awg_disable() -> dict:
@@ -2289,42 +2645,48 @@ def awg_disable() -> dict:
         try:
             result = awg_reroute_singbox()
         finally:
-            awg_stop()
-    log.info("AWG: выключен")
+            tunnel_stop()
+    log.info("туннель выключен")
     return result
 
 
 def awg_add_profile(name: str, text: str) -> dict:
-    path = awg_profile_path(name)
-    text = awg_from_vpn(text.replace("\r\n", "\n").lstrip("﻿"))
-    awg_validate(text)
+    kind, payload = tunnel_from_vpn(text.replace("\r\n", "\n").lstrip("﻿"))
+    path = awg_profile_path(name) if kind == "awg" else xray_profile_path(name)
+    if kind == "awg":
+        awg_validate(payload)
+        body, summary = payload, awg_summary(payload)
+    else:
+        xray_validate(payload)
+        body, summary = json.dumps(payload, indent=2), xray_summary(payload)
     with _awg_lock:
-        if os.path.exists(path):
+        if profile_kind(name):
             raise ValueError(f"профиль {name!r} уже есть — удалите его или выберите другое имя")
-        _write_private(path, text)
+        _write_private(path, body)
         if not read_state().get("awg_profile"):
             write_state(awg_profile=name)
-    log.info(f"AWG: добавлен профиль {name!r}")
-    return awg_summary(text)
+    log.info(f"туннель: добавлен профиль {name!r} ({kind})")
+    return dict(summary, kind=kind)
 
 
 def awg_delete_profile(name: str) -> None:
-    path = awg_profile_path(name)
     with _awg_lock:
-        if not os.path.exists(path):
+        kind = profile_kind(name)
+        if not kind:
             raise FileNotFoundError(f"профиля {name!r} нет")
+        path = awg_profile_path(name) if kind == "awg" else xray_profile_path(name)
         st = read_state()
         if st.get("awg_profile") == name:
             if awg_enabled():
-                raise PermissionError("профиль сейчас используется — выключите AmneziaWG "
+                raise PermissionError("профиль сейчас используется — выключите туннель "
                                       "или сделайте активным другой профиль")
             write_state(awg_profile="")
         os.remove(path)
-    log.info(f"AWG: удалён профиль {name!r}")
+    log.info(f"туннель: удалён профиль {name!r} ({kind})")
 
 
 def awg_activate_profile(name: str) -> dict:
-    if not os.path.exists(awg_profile_path(name)):
+    if not profile_kind(name):
         raise FileNotFoundError(f"профиля {name!r} нет")
     if not awg_enabled():
         write_state(awg_profile=name)
@@ -2760,12 +3122,14 @@ async def self_update():
 
 @app.post("/stop_proxy")
 async def stop_proxy():
-    """Отключает прокси-туннель и возвращает DNS в прямой режим.
-    Конфиг sing-box переписывается на bypass: весь трафик идёт напрямую,
-    DNS перехватывается TPROXY (iptables) но резолвится напрямую без FakeIP.
+    """Отключает прокси и переводит sing-box в bypass-конфиг: DNS по-прежнему
+    перехватывается TPROXY (iptables), но резолвится без FakeIP. Куда идёт трафик
+    устройств — зависит от туннеля Amnezia: включён — в него (и устройства выходят
+    с его IP), выключен — напрямую через WAN.
     Перезапуск sing-box происходит асинхронно в фоне (не ждём ответа)."""
     try:
-        log.info("Отключаю прокси-туннель…")
+        log.info("Отключаю прокси…")
+        tunnel = tunnel_kind()
         write_singbox_bypass_conf()
         log.info("Конфиг записан, перезапуск sing-box в фоне…")
         def restart_in_bg():
@@ -2777,8 +3141,10 @@ async def stop_proxy():
         threading.Thread(target=restart_in_bg, daemon=True).start()
         return {
             "status": "ok",
-            "message": "Прокси отключен, весь трафик идёт напрямую.",
+            "message": ("Прокси отключен, трафик устройств идёт через Amnezia."
+                        if tunnel else "Прокси отключен, весь трафик идёт напрямую."),
             "mode": "bypass",
+            "tunnel": tunnel,
         }
     except Exception as e:
         log.error(f"Ошибка отключения прокси: {e}")
@@ -2840,8 +3206,10 @@ async def status():
                            tcp_pool=len(FAST_RELAY.tcp_pool),
                            udp_pool=len(FAST_RELAY.udp_pool)),
         "sing_box_version": ".".join(map(str, singbox_version())) or None,
-        "awg": {"installed": awg_installed(), "enabled": awg_enabled(),
-                "service": svc(AWG_UNIT), "profile": read_state().get("awg_profile", "")},
+        "awg": {"installed": awg_installed() or xray_installed(), "enabled": awg_enabled(),
+                "kind": tunnel_kind(),
+                "service": svc(XRAY_UNIT if tunnel_kind() == "xray" else AWG_UNIT),
+                "profile": read_state().get("awg_profile", "")},
     }
 
 

@@ -313,6 +313,30 @@ fi
 echo "STATUS=UPDATED"
 echo "BACKUP_PATH=$BACKUP"
 
+# xray-core — нужен профилям Amnezia с XRay/Reality (VLESS). Ставим тихо и не
+# фатально: без него работают и прокси, и профили AmneziaWG.
+if [ -x /usr/local/bin/xray ]; then
+    echo "XRAY=exists"
+else
+    XTMP=$(mktemp -d)
+    case "$(uname -m)" in
+        x86_64|amd64)  XASSET="Xray-linux-64.zip" ;;
+        aarch64|arm64) XASSET="Xray-linux-arm64-v8a.zip" ;;
+        armv7l)        XASSET="Xray-linux-arm32-v7a.zip" ;;
+        *)             XASSET="" ;;
+    esac
+    command -v unzip >/dev/null 2>&1 || apt-get install -y -qq unzip >/dev/null 2>&1 || true
+    if [ -n "$XASSET" ] \
+       && curl -fsSL --max-time 180 "https://github.com/XTLS/Xray-core/releases/latest/download/$XASSET" -o "$XTMP/xray.zip" \
+       && unzip -qo "$XTMP/xray.zip" xray -d "$XTMP" 2>/dev/null; then
+        install -m 755 "$XTMP/xray" /usr/local/bin/xray
+        echo "XRAY=installed"
+    else
+        echo "XRAY=skipped"
+    fi
+    rm -rf "$XTMP"
+fi
+
 # Форсируем перегенерацию конфига под уже настроенный на коробке прокси —
 # иначе новая логика (QUIC-детект, честный DNS-resolve) подхватится только
 # при следующем нажатии Route в клиенте, а не сразу.

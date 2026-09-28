@@ -97,20 +97,30 @@ This means QUIC/HTTP3, WebRTC STUN, and all other UDP traffic is proxied — not
 
 The client includes a **Check UDP** button that tests whether the upstream proxy supports UDP ASSOCIATE before routing.
 
-### AmneziaWG tunnel to the proxy (optional)
+### Amnezia tunnel to the proxy (optional)
 
-If the box's ISP throttles or blocks the direct path to the proxy, the server's traffic **to the proxy** can go through an AmneziaWG tunnel.
-- **What goes through the tunnel:** sing-box's proxy connections, the fast relay and the proxy probes. They are marked with `routing_mark 100`, and `ip rule fwmark 100 → table 200 → default dev awg0` sends them into the tunnel.
-- **What doesn't:** SSH, GitHub updates and all other traffic of the box. The tunnel is brought up with `Table = off`.
-- **What devices see:** their exit IP is still the proxy's.
+If the box's ISP throttles or blocks the direct path to the proxy, the server's traffic **to the proxy** can go through an Amnezia tunnel. Two kinds of profile are supported, and the panel picks the right one by itself:
 
-Install once on the box: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt install amneziawg`.
+| Profile | What runs it | How the traffic gets in |
+|---|---|---|
+| **AmneziaWG** (`amnezia-awg`, `amnezia-wireguard`) | kernel module + `awg-quick@awg0` | `routing_mark 100` on the `proxy` outbound, `ip rule fwmark 100 → table 200 → default dev awg0` |
+| **XRay / Reality** (`amnezia-xray`, VLESS) | `xray` as `jackal-xray.service`, SOCKS5 on `127.0.0.1:7896` | sing-box reaches the proxy through `detour` into that local entry; the relay and the probes chain through it too |
 
-Everything else is done from the client's **AmneziaWG** tab:
-- **Turn on / Turn off.** Turning on brings up `awg-quick@awg0` and checks that the proxy is reachable through the tunnel, then re-probes the proxy over the new path and restarts sing-box. If the proxy cannot be reached through the tunnel, the previous state is restored.
-- **Profiles.** Add, delete and make active. A profile is a `.vpn` or `.conf` exported from Amnezia; the `.vpn` must contain an AmneziaWG container (a file with only XRay/OpenVPN inside is rejected with a message saying what it has). Profiles are stored in `/etc/amnezia/amneziawg/profiles/`, and the active one is copied to `awg0.conf`.
-- **Checks on upload.** Every upload is checked with `awg-quick strip` and `awg setconf` on a temporary interface.
-- **Ignored lines.** `DNS`, `Table` and all `PreUp`/`PostUp`/`PreDown`/`PostDown` lines from the file are dropped, because hooks are root commands and the API has no authentication.
+REALITY is why the second kind exists: sing-box 1.14.1 cannot complete that handshake (the server answers with its fallback certificate), while xray-core connects. The deploy scripts install `xray` next to `sing-box`; it is optional and everything else works without it.
+
+- **What goes through the tunnel:** sing-box's proxy connections, the fast relay and the proxy probes — all by the same path, so a probe never measures a route the real traffic will not take.
+- **What doesn't:** SSH, GitHub updates and all other traffic of the box. AmneziaWG is brought up with `Table = off`; xray only listens on loopback.
+- **What devices see:** while a proxy is being shared, their exit IP is still the proxy's.
+- **With no proxy shared (Stop pressed):** the devices' traffic goes into the tunnel instead of straight out of the WAN, and their exit IP becomes the Amnezia server's. DNS follows the same path (`detour`), so it does not leak the box's real address. With the tunnel off, Stop still means direct.
+
+Install once on the box for AmneziaWG: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt install amneziawg`.
+
+Everything else is done from the client's **Amnezia** tab:
+- **Turn on / Turn off.** Turning on starts the service for that profile's kind (and stops the other kind), then checks that the proxy answers a SOCKS5 greeting *through* the tunnel — bytes from the proxy are the only proof the tunnel carries traffic, because xray answers CONNECT before it has dialled anything. Then it re-probes the proxy over the new path and restarts sing-box. If the proxy cannot be reached, the previous state is restored.
+- **Profiles.** Add, delete and make active; the table shows each profile's kind. A profile is a `.vpn` or `.conf` exported from Amnezia. AmneziaWG profiles live in `/etc/amnezia/amneziawg/profiles/` and the active one is normalized into `awg0.conf`; XRay profiles live in `/etc/jackalrouter/xray-profiles/` and the active one is turned into `/etc/jackalrouter/xray.json` with our own inbound and the profile's outbounds (0600, both).
+- **Checks on upload.** AmneziaWG: `awg-quick strip` and `awg setconf` on a temporary interface. XRay: the config must carry an outbound with a `protocol`, and `xray` must be installed.
+- **Ignored lines.** For AmneziaWG, `DNS`, `Table` and all `PreUp`/`PostUp`/`PreDown`/`PostDown` lines from the file are dropped, because hooks are root commands and the API has no authentication. For XRay, the file's own inbounds are dropped: the only entry is ours, on loopback.
+- **UDP.** In an XRay tunnel, UDP is carried by sing-box through the same `detour` rather than by the relay, whose UDP socket would bypass the chain.
 - **What cannot be done.** The active profile cannot be deleted while the tunnel is on.
 
 ### Components
@@ -394,20 +404,30 @@ JackalRouter использует **SOCKS5 UDP ASSOCIATE**:
 
 Клиент содержит кнопку **Проверить UDP**, которая тестирует поддержку UDP ASSOCIATE у прокси перед применением.
 
-### Туннель AmneziaWG до прокси (по желанию)
+### Туннель Amnezia до прокси (по желанию)
 
-Если провайдер коробки душит или блокирует прямой путь до прокси, трафик сервера **к прокси** можно пустить через AmneziaWG.
-- **Что идёт в туннель:** соединения sing-box с прокси, ускоритель рукопожатия и пробы прокси. Они помечаются `routing_mark 100`, и правило `ip rule fwmark 100 → table 200 → default dev awg0` отправляет их в туннель.
-- **Что не идёт:** SSH, обновления с GitHub и прочий трафик коробки. Туннель поднимается с `Table = off`.
-- **Что видят устройства:** выходной IP по-прежнему IP прокси.
+Если провайдер коробки душит или блокирует прямой путь до прокси, трафик сервера **к прокси** можно пустить через Amnezia. Поддерживаются два типа профиля, панель сама выбирает нужный:
 
-Установить один раз на коробке: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt install amneziawg`.
+| Профиль | Чем поднимается | Как в него попадает трафик |
+|---|---|---|
+| **AmneziaWG** (`amnezia-awg`, `amnezia-wireguard`) | модуль ядра + `awg-quick@awg0` | `routing_mark 100` на аутбаунде `proxy`, правило `ip rule fwmark 100 → table 200 → default dev awg0` |
+| **XRay / Reality** (`amnezia-xray`, VLESS) | `xray` как `jackal-xray.service`, SOCKS5 на `127.0.0.1:7896` | sing-box идёт к прокси через `detour` на этот локальный вход; ускоритель и пробы ходят цепочкой через него же |
 
-Остальное делается во вкладке **AmneziaWG** клиента:
-- **Включить / Выключить.** При включении поднимается `awg-quick@awg0` и проверяется, что прокси доступен через туннель. Затем прокси заново проверяется по новому пути, и sing-box перезапускается. Если через туннель прокси недоступен, всё возвращается как было.
-- **Профили.** Их можно добавлять, удалять и делать активными. Профиль — это `.vpn` или `.conf` из Amnezia; в `.vpn` должен быть контейнер AmneziaWG (файл только с XRay или OpenVPN отклоняется с указанием, что в нём лежит). Профили хранятся в `/etc/amnezia/amneziawg/profiles/`, активный копируется в `awg0.conf`.
-- **Проверка при загрузке.** Каждый загруженный профиль проверяется через `awg-quick strip` и `awg setconf` на временном интерфейсе.
-- **Игнорируемые строки.** `DNS`, `Table` и все `PreUp`/`PostUp`/`PreDown`/`PostDown` из файла отбрасываются: хуки — это команды от root, а у API нет авторизации.
+Второй тип появился именно из-за REALITY: sing-box 1.14.1 такое рукопожатие не проходит (сервер отдаёт запасной сертификат), а xray-core подключается. Деплой-скрипты ставят `xray` рядом с `sing-box`; он не обязателен, без него работает всё остальное.
+
+- **Что идёт в туннель:** соединения sing-box с прокси, ускоритель рукопожатия и пробы прокси — одним и тем же путём, чтобы проба не измеряла маршрут, которым боевой трафик не пойдёт.
+- **Что не идёт:** SSH, обновления с GitHub и прочий трафик коробки. AmneziaWG поднимается с `Table = off`, xray слушает только loopback.
+- **Что видят устройства:** пока прокси раздаётся — выходной IP по-прежнему IP прокси.
+- **Если прокси не раздаётся (нажат «Стоп»):** трафик устройств идёт не прямо в WAN, а в туннель, и выходной IP у них становится IP сервера Amnezia. DNS идёт тем же путём (`detour`), поэтому реальный адрес коробки не утекает. С выключенным туннелем «Стоп» по-прежнему означает прямой путь.
+
+Для AmneziaWG установить один раз на коробке: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt install amneziawg`.
+
+Остальное делается во вкладке **Amnezia** клиента:
+- **Включить / Выключить.** При включении поднимается служба нужного типа (служба другого типа гасится), затем проверяется, что прокси отвечает на приветствие SOCKS5 **через туннель**: байты от прокси — единственное доказательство, что туннель несёт трафик, потому что xray отвечает на CONNECT раньше, чем куда-то дозвонится. Затем прокси заново проверяется по новому пути, и sing-box перезапускается. Если прокси недоступен, всё возвращается как было.
+- **Профили.** Их можно добавлять, удалять и делать активными; в таблице виден тип каждого. Профиль — это `.vpn` или `.conf` из Amnezia. Профили AmneziaWG лежат в `/etc/amnezia/amneziawg/profiles/`, активный нормализуется в `awg0.conf`; профили XRay — в `/etc/jackalrouter/xray-profiles/`, активный превращается в `/etc/jackalrouter/xray.json` с нашим входом и аутбаундами профиля (и то и то 0600).
+- **Проверка при загрузке.** AmneziaWG: `awg-quick strip` и `awg setconf` на временном интерфейсе. XRay: в конфиге должен быть аутбаунд с `protocol`, а на коробке — установленный `xray`.
+- **Игнорируемые строки.** У AmneziaWG отбрасываются `DNS`, `Table` и все `PreUp`/`PostUp`/`PreDown`/`PostDown`: хуки — это команды от root, а у API нет авторизации. У XRay отбрасываются входы из файла: вход только наш, на loopback.
+- **UDP.** В туннеле XRay UDP несёт сам sing-box тем же `detour`, а не ускоритель: его UDP-сокет пошёл бы мимо цепочки.
 - **Чего сделать нельзя.** Активный профиль нельзя удалить, пока туннель включён.
 
 ### Состав проекта

@@ -502,9 +502,9 @@ S = {
         "hist_delete":    "✕  Удалить",
         "hist_nosel":     "Выберите прокси в таблице",
         "hist_dblclick":  "Двойной клик — загрузить прокси в поле выше",
-        "tab_awg":        "AmneziaWG",
-        "awg_title":      "AmneziaWG — туннель до прокси",
-        "awg_sub":        "Через туннель идёт только трафик сервера к прокси. SSH, обновления и прочий трафик Ubuntu туннель не трогает.",
+        "tab_awg":        "Amnezia",
+        "awg_title":      "Amnezia — туннель до прокси",
+        "awg_sub":        "Пока прокси раздаётся, через туннель идёт только трафик сервера к прокси. Если прокси не раздаётся (нажат «Стоп») — в туннель идёт трафик устройств. SSH, обновления и прочий трафик Ubuntu туннель не трогает.",
         "awg_sec_state":  "СОСТОЯНИЕ",
         "awg_sec_prof":   "ПРОФИЛИ",
         "awg_btn_on":     "Включить",
@@ -513,42 +513,49 @@ S = {
         "awg_btn_act":    "Сделать активным",
         "awg_btn_del":    "Удалить",
         "awg_col_name":   "Профиль",
-        "awg_col_ep":     "Сервер AmneziaWG",
+        "awg_col_kind":   "Тип",
+        "awg_col_ep":     "Сервер Amnezia",
         "awg_col_addr":   "Адрес в туннеле",
-        "awg_hint":       "Профиль — файл .vpn или .conf из Amnezia (нужен профиль AmneziaWG). Строки DNS, Table и PostUp/PostDown из файла не используются.",
+        "awg_hint":       "Профиль — файл .vpn или .conf из Amnezia: AmneziaWG или XRay/Reality (VLESS). Строки DNS, Table и PostUp/PostDown из файла не используются.",
         "awg_st_unknown": "— откройте вкладку или нажмите ⟳",
         "awg_st_loading": "запрашиваю состояние…",
-        "awg_st_missing": "AmneziaWG не установлен на сервере",
-        "awg_st_old":     "сервер не умеет управлять AmneziaWG — обновите его (кнопка Update)",
+        "awg_st_missing": "Amnezia не установлена на сервере (нет ни awg-quick, ни xray)",
+        "awg_st_old":     "сервер не умеет управлять Amnezia — обновите его (кнопка Update)",
         "awg_st_off":     "Выключен — трафик к прокси идёт напрямую",
         "awg_st_on":      "Включён · профиль {} · рукопожатие {} · ↓ {}  ↑ {}",
         "awg_st_nohs":    "Включён · профиль {} · рукопожатия с сервером ещё не было",
+        "awg_st_on_x":    "Включён · профиль {} · {} · трафик к прокси идёт через туннель",
+        "awg_st_noconf":  "Включён, но sing-box ещё не переключён на туннель — нажмите ⟳",
         "awg_st_broken":  "Включён, но туннель {} — проверьте профиль",
         "awg_st_noroute": "Включён, но маршрут через awg0 не настроен — выключите и включите снова",
+        "awg_kind_awg":   "AmneziaWG",
+        "awg_kind_xray":  "XRay/Reality",
+        "stop_ok":        "✓ Прокси отключен, весь трафик идёт напрямую.",
+        "stop_ok_tunnel": "✓ Прокси отключен, устройства выходят через Amnezia ({}).",
         "awg_ago_s":      "{} с назад",
         "awg_ago_m":      "{} мин назад",
-        "awg_enabling":   "Включаю AmneziaWG: туннель и проверка прокси…",
-        "awg_disabling":  "Выключаю AmneziaWG…",
-        "awg_switching":  "Переключаю профиль AmneziaWG…",
+        "awg_enabling":   "Включаю Amnezia: туннель и проверка прокси…",
+        "awg_disabling":  "Выключаю Amnezia…",
+        "awg_switching":  "Переключаю профиль Amnezia…",
         "awg_saving":     "Сохраняю профиль…",
         "awg_removing":   "Удаляю профиль…",
-        "awg_on_ok":      "✓ AmneziaWG включён, профиль {}",
-        "awg_off_ok":     "✓ AmneziaWG выключен — трафик к прокси идёт напрямую",
+        "awg_on_ok":      "✓ Amnezia включена, профиль {}",
+        "awg_off_ok":     "✓ Amnezia выключена — трафик к прокси идёт напрямую",
         "awg_added":      "✓ Профиль {} добавлен ({})",
         "awg_deleted":    "✓ Профиль {} удалён",
         "awg_active_set": "✓ Активный профиль: {} (применится при включении)",
-        "awg_switched":   "✓ AmneziaWG переключён на профиль {}",
+        "awg_switched":   "✓ Amnezia переключена на профиль {}",
         "awg_pick":       "Конфиг Amnezia (.vpn или .conf)",
-        "awg_name_title": "Профиль AmneziaWG",
+        "awg_name_title": "Профиль Amnezia",
         "awg_name_ask":   "Имя профиля (буквы, цифры, _ . -, до 32 символов):",
         "awg_del_ask":    "Удалить профиль «{}»?",
         "awg_nosel":      "Выберите профиль в списке",
-        "awg_err":        "AmneziaWG: {}",
+        "awg_err":        "Amnezia: {}",
         "awg_file_err":   "Не удалось прочитать файл: {}",
-        "awg_file_big":   "Файл слишком большой для конфига AmneziaWG",
-        "awg_ok_st":      "AmneziaWG ✓",
-        "srv_awg_on":     "   › AmneziaWG: включён, профиль {} ({})",
-        "srv_awg_off":    "   › AmneziaWG: выключен",
+        "awg_file_big":   "Файл слишком большой для конфига Amnezia",
+        "awg_ok_st":      "Amnezia ✓",
+        "srv_awg_on":     "   › Amnezia: включена, профиль {} ({})",
+        "srv_awg_off":    "   › Amnezia: выключена",
         "hist_loaded":    "Загружен из истории: {}",
         "hist_checking":  "Проверяю прокси из истории…",
     },
@@ -684,9 +691,9 @@ S = {
         "hist_delete":    "✕  Delete",
         "hist_nosel":     "Select a proxy in the table",
         "hist_dblclick":  "Double-click to load proxy into the field above",
-        "tab_awg":        "AmneziaWG",
-        "awg_title":      "AmneziaWG — tunnel to the proxy",
-        "awg_sub":        "Only the server's traffic to the proxy goes through the tunnel. SSH, updates and other Ubuntu traffic are not affected.",
+        "tab_awg":        "Amnezia",
+        "awg_title":      "Amnezia — tunnel to the proxy",
+        "awg_sub":        "While a proxy is being shared, only the server's traffic to the proxy goes through the tunnel. With no proxy shared (Stop pressed), the devices' traffic goes through it. SSH, updates and other Ubuntu traffic are not affected.",
         "awg_sec_state":  "STATE",
         "awg_sec_prof":   "PROFILES",
         "awg_btn_on":     "Turn on",
@@ -695,42 +702,49 @@ S = {
         "awg_btn_act":    "Make active",
         "awg_btn_del":    "Delete",
         "awg_col_name":   "Profile",
-        "awg_col_ep":     "AmneziaWG server",
+        "awg_col_kind":   "Type",
+        "awg_col_ep":     "Amnezia server",
         "awg_col_addr":   "Tunnel address",
-        "awg_hint":       "A profile is a .vpn or .conf exported from Amnezia (an AmneziaWG profile). DNS, Table and PostUp/PostDown lines are ignored.",
+        "awg_hint":       "A profile is a .vpn or .conf exported from Amnezia: AmneziaWG or XRay/Reality (VLESS). DNS, Table and PostUp/PostDown lines are ignored.",
         "awg_st_unknown": "— open this tab or press ⟳",
         "awg_st_loading": "fetching state…",
-        "awg_st_missing": "AmneziaWG is not installed on the server",
-        "awg_st_old":     "the server cannot manage AmneziaWG — update it (Update button)",
+        "awg_st_missing": "Amnezia is not installed on the server (no awg-quick, no xray)",
+        "awg_st_old":     "the server cannot manage Amnezia — update it (Update button)",
         "awg_st_off":     "Off — traffic to the proxy goes direct",
         "awg_st_on":      "On · profile {} · handshake {} · ↓ {}  ↑ {}",
         "awg_st_nohs":    "On · profile {} · no handshake with the server yet",
+        "awg_st_on_x":    "On · profile {} · {} · traffic to the proxy goes through the tunnel",
+        "awg_st_noconf":  "On, but sing-box is not switched to the tunnel yet — press ⟳",
         "awg_st_broken":  "On, but the tunnel is {} — check the profile",
         "awg_st_noroute": "On, but the route via awg0 is missing — turn it off and on again",
+        "awg_kind_awg":   "AmneziaWG",
+        "awg_kind_xray":  "XRay/Reality",
+        "stop_ok":        "✓ Proxy is off, all traffic goes direct.",
+        "stop_ok_tunnel": "✓ Proxy is off, devices go out through Amnezia ({}).",
         "awg_ago_s":      "{} s ago",
         "awg_ago_m":      "{} min ago",
-        "awg_enabling":   "Turning AmneziaWG on: tunnel and proxy check…",
-        "awg_disabling":  "Turning AmneziaWG off…",
-        "awg_switching":  "Switching AmneziaWG profile…",
+        "awg_enabling":   "Turning Amnezia on: tunnel and proxy check…",
+        "awg_disabling":  "Turning Amnezia off…",
+        "awg_switching":  "Switching Amnezia profile…",
         "awg_saving":     "Saving profile…",
         "awg_removing":   "Deleting profile…",
-        "awg_on_ok":      "✓ AmneziaWG is on, profile {}",
-        "awg_off_ok":     "✓ AmneziaWG is off — traffic to the proxy goes direct",
+        "awg_on_ok":      "✓ Amnezia is on, profile {}",
+        "awg_off_ok":     "✓ Amnezia is off — traffic to the proxy goes direct",
         "awg_added":      "✓ Profile {} added ({})",
         "awg_deleted":    "✓ Profile {} deleted",
         "awg_active_set": "✓ Active profile: {} (used when turned on)",
-        "awg_switched":   "✓ AmneziaWG switched to profile {}",
+        "awg_switched":   "✓ Amnezia switched to profile {}",
         "awg_pick":       "Amnezia config (.vpn or .conf)",
-        "awg_name_title": "AmneziaWG profile",
+        "awg_name_title": "Amnezia profile",
         "awg_name_ask":   "Profile name (letters, digits, _ . -, up to 32 chars):",
         "awg_del_ask":    "Delete profile \"{}\"?",
         "awg_nosel":      "Select a profile in the list",
-        "awg_err":        "AmneziaWG: {}",
+        "awg_err":        "Amnezia: {}",
         "awg_file_err":   "Could not read the file: {}",
-        "awg_file_big":   "The file is too large for an AmneziaWG config",
-        "awg_ok_st":      "AmneziaWG ✓",
-        "srv_awg_on":     "   › AmneziaWG: on, profile {} ({})",
-        "srv_awg_off":    "   › AmneziaWG: off",
+        "awg_file_big":   "The file is too large for an Amnezia config",
+        "awg_ok_st":      "Amnezia ✓",
+        "srv_awg_on":     "   › Amnezia: on, profile {} ({})",
+        "srv_awg_off":    "   › Amnezia: off",
         "hist_loaded":    "Loaded from history: {}",
         "hist_checking":  "Checking proxy from history…",
     },
@@ -914,7 +928,7 @@ class App:
         self.tab_awg = tk.Frame(self.notebook, bg=self.BG)
         self.notebook.add(self.tab_main, text="Управление")
         self.notebook.add(self.tab_hist, text="История")
-        self.notebook.add(self.tab_awg, text="AmneziaWG")
+        self.notebook.add(self.tab_awg, text="Amnezia")
 
         self._build_main_tab()
         self._build_history_tab()
@@ -1218,16 +1232,17 @@ class App:
         sb = ttk.Scrollbar(tree_frame, orient="vertical", style="Hist.Vertical.TScrollbar")
         self.awg_tree = ttk.Treeview(
             tree_frame, style="Hist.Treeview",
-            columns=("active", "name", "endpoint", "address"),
+            columns=("active", "name", "kind", "endpoint", "address"),
             show="headings", selectmode="browse", yscrollcommand=sb.set,
         )
         sb.config(command=self.awg_tree.yview)
         sb.pack(side="right", fill="y")
         self.awg_tree.pack(fill="both", expand=True)
         self.awg_tree.column("active",   width=34,  minwidth=34,  anchor="center", stretch=False)
-        self.awg_tree.column("name",     width=180, minwidth=120, anchor="w")
-        self.awg_tree.column("endpoint", width=230, minwidth=140, anchor="w")
-        self.awg_tree.column("address",  width=160, minwidth=100, anchor="w")
+        self.awg_tree.column("name",     width=150, minwidth=110, anchor="w")
+        self.awg_tree.column("kind",     width=110, minwidth=90,  anchor="w", stretch=False)
+        self.awg_tree.column("endpoint", width=200, minwidth=130, anchor="w")
+        self.awg_tree.column("address",  width=150, minwidth=100, anchor="w")
         self.awg_tree.tag_configure("active", foreground=self.GREEN)
 
         btn_frame = tk.Frame(p, bg=self.BG)
@@ -1320,7 +1335,7 @@ class App:
         self.btn_awg_act.config_text(t["awg_btn_act"])
         self.btn_awg_del.config_text(t["awg_btn_del"])
         self.lbl_awg_hint.config(text=t["awg_hint"])
-        for col, key in [("active", None), ("name", "awg_col_name"),
+        for col, key in [("active", None), ("name", "awg_col_name"), ("kind", "awg_col_kind"),
                          ("endpoint", "awg_col_ep"), ("address", "awg_col_addr")]:
             self.awg_tree.heading(col, text=t[key] if key else "")
         self._awg_show(self._awg_state, self._awg_state_err)
@@ -1397,8 +1412,17 @@ class App:
             on = True
             prof = state.get("profile") or "?"
             age = state.get("handshake_age")
+            kind = state.get("kind") or "awg"
             if state.get("service") != "active":
                 color, text = self.RED, t["awg_st_broken"].format(state.get("service", "?"))
+            elif kind == "xray":
+                # У XRay рукопожатия, как у WireGuard, нет: показываем, что
+                # локальный вход поднят и sing-box переключён на туннель.
+                if not state.get("mark_in_config"):
+                    color, text = self.YELLOW, t["awg_st_noconf"]
+                else:
+                    color = self.GREEN
+                    text = t["awg_st_on_x"].format(prof, t["awg_kind_xray"])
             elif not state.get("route_ok"):
                 color, text = self.YELLOW, t["awg_st_noroute"]
             elif age is None:
@@ -1428,9 +1452,11 @@ class App:
             sel = self.awg_tree.selection()
             self.awg_tree.delete(*self.awg_tree.get_children())
             for prof in state.get("profiles", []):
+                kind = t["awg_kind_xray"] if prof.get("kind") == "xray" else t["awg_kind_awg"]
                 self.awg_tree.insert("", "end", iid=prof["name"],
                                      values=("●" if prof.get("active") else "", prof["name"],
-                                             prof.get("endpoint", ""), prof.get("address", "")),
+                                             kind, prof.get("endpoint", ""),
+                                             prof.get("address", "")),
                                      tags=("active",) if prof.get("active") else ())
             keep = [i for i in sel if self.awg_tree.exists(i)]
             if keep:
@@ -1659,7 +1685,14 @@ class App:
             self.root.after(0, self._on_stop_err, self._("log_unk_err", e))
 
     def _on_stop_ok(self, data: dict):
-        self._log("✓ Прокси отключен, весь трафик идёт напрямую.", "ok")
+        # Сервер отвечает, куда ушёл трафик устройств: в туннель Amnezia (если он
+        # включён) или напрямую через WAN.
+        tunnel = data.get("tunnel") or ""
+        if tunnel:
+            self._log(self._("stop_ok_tunnel",
+                             self._("awg_kind_xray" if tunnel == "xray" else "awg_kind_awg")), "ok")
+        else:
+            self._log(self._("stop_ok"), "ok")
         self._status("Отключено ✓", self.GREEN)
         self._set_buttons(True)
         self._on_refresh_current()
