@@ -6,6 +6,7 @@ JackalRouter — FastAPI-сервер для Ubuntu
 """
 
 import asyncio
+import base64
 import collections
 import subprocess
 import json
@@ -23,6 +24,7 @@ import concurrent.futures as cf
 import logging
 import ipaddress
 import urllib.request
+import zlib
 from typing import Optional, Tuple
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
@@ -1975,6 +1977,42 @@ def awg_routing_mark() -> int:
     return AWG_MARK if awg_enabled() else 0
 
 
+# Экспорт Amnezia (.vpn) — "vpn://" + base64url(4 байта длины + zlib(JSON)).
+# Внутри список контейнеров; нас интересует тот, где лежит AmneziaWG: его
+# last_config — это JSON, а сам конфиг интерфейса в поле "config".
+AWG_VPN_CONTAINERS = ("amnezia-awg", "amnezia-wireguard")
+
+
+def awg_from_vpn(text: str) -> str:
+    """Конфиг AmneziaWG из файла .vpn. Обычный .conf возвращается как есть."""
+    raw = text.strip()
+    if not raw.startswith("vpn://"):
+        return text
+    try:
+        blob = base64.urlsafe_b64decode(raw[6:] + "=" * (-len(raw[6:]) % 4))
+        data = json.loads(zlib.decompress(blob[4:]))       # первые 4 байта — размер
+    except Exception as e:
+        raise ValueError(f"файл .vpn не читается ({type(e).__name__})")
+    found = []
+    for cont in data.get("containers", []):
+        name = cont.get("container", "")
+        found.append(name)
+        if name not in AWG_VPN_CONTAINERS:
+            continue
+        for key in ("awg", "wireguard"):
+            try:
+                conf = json.loads((cont.get(key) or {}).get("last_config", "")).get("config", "")
+            except Exception:
+                conf = ""
+            if conf.strip():
+                log.info(f"AWG: из .vpn взят контейнер {name!r}"
+                         + (f" ({data['description']})" if data.get("description") else ""))
+                return conf
+    raise ValueError("в файле .vpn нет конфига AmneziaWG"
+                     + (f"; там {', '.join(found)}" if found else "")
+                     + ". Экспортируйте из Amnezia профиль AmneziaWG (AWG)")
+
+
 def awg_parse(text: str) -> list:
     """INI в стиле WireGuard → [(секция, [(ключ, значение), ...]), ...].
     Порядок и повторы сохраняются: [Peer] может быть несколько."""
@@ -2258,7 +2296,7 @@ def awg_disable() -> dict:
 
 def awg_add_profile(name: str, text: str) -> dict:
     path = awg_profile_path(name)
-    text = text.replace("\r\n", "\n").lstrip("﻿")
+    text = awg_from_vpn(text.replace("\r\n", "\n").lstrip("﻿"))
     awg_validate(text)
     with _awg_lock:
         if os.path.exists(path):

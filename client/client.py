@@ -515,7 +515,7 @@ S = {
         "awg_col_name":   "Профиль",
         "awg_col_ep":     "Сервер AmneziaWG",
         "awg_col_addr":   "Адрес в туннеле",
-        "awg_hint":       "Профиль — файл .conf из Amnezia (экспорт AmneziaWG). Строки DNS, Table и PostUp/PostDown из файла не используются.",
+        "awg_hint":       "Профиль — файл .vpn или .conf из Amnezia (нужен профиль AmneziaWG). Строки DNS, Table и PostUp/PostDown из файла не используются.",
         "awg_st_unknown": "— откройте вкладку или нажмите ⟳",
         "awg_st_loading": "запрашиваю состояние…",
         "awg_st_missing": "AmneziaWG не установлен на сервере",
@@ -538,7 +538,7 @@ S = {
         "awg_deleted":    "✓ Профиль {} удалён",
         "awg_active_set": "✓ Активный профиль: {} (применится при включении)",
         "awg_switched":   "✓ AmneziaWG переключён на профиль {}",
-        "awg_pick":       "Конфиг AmneziaWG",
+        "awg_pick":       "Конфиг Amnezia (.vpn или .conf)",
         "awg_name_title": "Профиль AmneziaWG",
         "awg_name_ask":   "Имя профиля (буквы, цифры, _ . -, до 32 символов):",
         "awg_del_ask":    "Удалить профиль «{}»?",
@@ -697,7 +697,7 @@ S = {
         "awg_col_name":   "Profile",
         "awg_col_ep":     "AmneziaWG server",
         "awg_col_addr":   "Tunnel address",
-        "awg_hint":       "A profile is a .conf exported from Amnezia (AmneziaWG). DNS, Table and PostUp/PostDown lines are ignored.",
+        "awg_hint":       "A profile is a .vpn or .conf exported from Amnezia (an AmneziaWG profile). DNS, Table and PostUp/PostDown lines are ignored.",
         "awg_st_unknown": "— open this tab or press ⟳",
         "awg_st_loading": "fetching state…",
         "awg_st_missing": "AmneziaWG is not installed on the server",
@@ -720,7 +720,7 @@ S = {
         "awg_deleted":    "✓ Profile {} deleted",
         "awg_active_set": "✓ Active profile: {} (used when turned on)",
         "awg_switched":   "✓ AmneziaWG switched to profile {}",
-        "awg_pick":       "AmneziaWG config",
+        "awg_pick":       "Amnezia config (.vpn or .conf)",
         "awg_name_title": "AmneziaWG profile",
         "awg_name_ask":   "Profile name (letters, digits, _ . -, up to 32 chars):",
         "awg_del_ask":    "Delete profile \"{}\"?",
@@ -1516,7 +1516,7 @@ class App:
     def _awg_add(self):
         path = filedialog.askopenfilename(
             parent=self.root, title=self._("awg_pick"),
-            filetypes=[("AmneziaWG", "*.conf"), ("*", "*.*")])
+            filetypes=[("Amnezia (.vpn, .conf)", "*.vpn *.conf"), ("*", "*.*")])
         if not path:
             return
         try:

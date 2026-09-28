@@ -108,7 +108,7 @@ Install once on the box: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt in
 
 Everything else is done from the client's **AmneziaWG** tab:
 - **Turn on / Turn off.** Turning on brings up `awg-quick@awg0` and checks that the proxy is reachable through the tunnel, then re-probes the proxy over the new path and restarts sing-box. If the proxy cannot be reached through the tunnel, the previous state is restored.
-- **Profiles.** Add, delete and make active. A profile is a `.conf` exported from Amnezia (AmneziaWG). Profiles are stored in `/etc/amnezia/amneziawg/profiles/`, and the active one is copied to `awg0.conf`.
+- **Profiles.** Add, delete and make active. A profile is a `.vpn` or `.conf` exported from Amnezia; the `.vpn` must contain an AmneziaWG container (a file with only XRay/OpenVPN inside is rejected with a message saying what it has). Profiles are stored in `/etc/amnezia/amneziawg/profiles/`, and the active one is copied to `awg0.conf`.
 - **Checks on upload.** Every upload is checked with `awg-quick strip` and `awg setconf` on a temporary interface.
 - **Ignored lines.** `DNS`, `Table` and all `PreUp`/`PostUp`/`PreDown`/`PostDown` lines from the file are dropped, because hooks are root commands and the API has no authentication.
 - **What cannot be done.** The active profile cannot be deleted while the tunnel is on.
@@ -405,7 +405,7 @@ JackalRouter использует **SOCKS5 UDP ASSOCIATE**:
 
 Остальное делается во вкладке **AmneziaWG** клиента:
 - **Включить / Выключить.** При включении поднимается `awg-quick@awg0` и проверяется, что прокси доступен через туннель. Затем прокси заново проверяется по новому пути, и sing-box перезапускается. Если через туннель прокси недоступен, всё возвращается как было.
-- **Профили.** Их можно добавлять, удалять и делать активными. Профиль — это `.conf`, экспортированный из Amnezia (AmneziaWG). Профили хранятся в `/etc/amnezia/amneziawg/profiles/`, активный копируется в `awg0.conf`.
+- **Профили.** Их можно добавлять, удалять и делать активными. Профиль — это `.vpn` или `.conf` из Amnezia; в `.vpn` должен быть контейнер AmneziaWG (файл только с XRay или OpenVPN отклоняется с указанием, что в нём лежит). Профили хранятся в `/etc/amnezia/amneziawg/profiles/`, активный копируется в `awg0.conf`.
 - **Проверка при загрузке.** Каждый загруженный профиль проверяется через `awg-quick strip` и `awg setconf` на временном интерфейсе.
 - **Игнорируемые строки.** `DNS`, `Table` и все `PreUp`/`PostUp`/`PreDown`/`PostDown` из файла отбрасываются: хуки — это команды от root, а у API нет авторизации.
 - **Чего сделать нельзя.** Активный профиль нельзя удалить, пока туннель включён.
