@@ -514,7 +514,18 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
 def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = ()) -> dict:
     """Конфиг для режима БЕЗ прокси. Если включён туннель Amnezia, трафик
     устройств идёт в него (и IP у них будет от сервера Amnezia); иначе — прямо
-    через WAN. DNS перехватывается TPROXY, резолвится тем же путём, без FakeIP."""
+    через WAN. DNS перехватывается TPROXY и резолвится тем же путём, что и трафик.
+
+    FakeIP здесь такой же, как в режиме с прокси, и это НЕ косметика. Пока прокси
+    раздавался, устройства получили в ответах адреса 198.18.x.x и держат их в
+    своих кэшах минутами. Без сервера fakeip в этом конфиге sing-box не умеет
+    развернуть такой адрес обратно в домен и отправляет литерал 198.18.x.x
+    наружу — в туннель или в WAN, где он никуда не ведёт. Проверено на живой
+    коробке: после «Стоп» в логе xray несколько минут подряд шли соединения
+    вида "accepted tcp:198.18.1.88:80", и у устройств «пропадал интернет», хотя
+    и туннель, и DNS работали. Общий cache_file (store_fakeip) хранит ту же
+    таблицу, что набралась в режиме с прокси, поэтому переключение в любую
+    сторону не рвёт уже открытые у устройств кэши."""
     direct = {"type": "direct", "tag": "direct"}
     if routing_mark:
         direct["routing_mark"] = routing_mark       # AmneziaWG: метка → таблица 200
@@ -530,12 +541,14 @@ def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = (
         "log": {"level": "info"},
         "dns": {
             "servers": [
+                {"type": "fakeip", "tag": "fakeip", "inet4_range": "198.18.0.0/15"},
                 # Резолвер идёт тем же путём, что и трафик: иначе при включённом
                 # туннеле DNS утекал бы мимо него, с реального IP коробки.
                 {"type": "tcp", "tag": "direct-dns", "server": DIRECT_DNS_IP,
                  "detour": dns_detour},
             ],
             "rules": [
+                {"query_type": ["A"], "server": "fakeip"},
                 {"query_type": [64, 65], "action": "reject"},
             ],
             "final": "direct-dns",
@@ -554,12 +567,18 @@ def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = (
                 {"action": "sniff"},
                 {"protocol": "dns", "action": "hijack-dns"},
                 {"ip_is_private": True, "outbound": "direct"},
+                # Разворачивает 198.18.x.x обратно в домен и резолвит его ДО
+                # выбора аутбаунда — тем же резолвером, что и всё остальное.
+                # Стоит последним, чтобы правила выше видели исходный адрес.
+                {"action": "resolve", "strategy": "ipv4_only"},
             ],
             "final": final,
         },
         "experimental": {
             "cache_file": {
-                "enabled": False,
+                "enabled": True,
+                "store_fakeip": True,
+                "path": "/var/lib/sing-box/cache.db",
             }
         },
     }

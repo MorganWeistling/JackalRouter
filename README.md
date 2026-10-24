@@ -111,7 +111,7 @@ REALITY is why the second kind exists: sing-box 1.14.1 cannot complete that hand
 - **What goes through the tunnel:** sing-box's proxy connections, the fast relay and the proxy probes — all by the same path, so a probe never measures a route the real traffic will not take.
 - **What doesn't:** SSH, GitHub updates and all other traffic of the box. AmneziaWG is brought up with `Table = off`; xray only listens on loopback.
 - **What devices see:** while a proxy is being shared, their exit IP is still the proxy's.
-- **With no proxy shared (Stop pressed):** the devices' traffic goes into the tunnel instead of straight out of the WAN, and their exit IP becomes the Amnezia server's. DNS follows the same path (`detour`), so it does not leak the box's real address. With the tunnel off, Stop still means direct.
+- **With no proxy shared (Stop pressed):** the devices' traffic goes into the tunnel instead of straight out of the WAN, and their exit IP becomes the Amnezia server's. DNS follows the same path (`detour`), so it does not leak the box's real address. With the tunnel off, Stop still means direct. This config carries the same FakeIP range and the same `cache_file` as the proxy config, so the `198.18.x.x` addresses devices cached while the proxy was shared are still mapped back to their domains — without that, switching left devices with minutes of dead addresses.
 
 Install once on the box for AmneziaWG: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt install amneziawg`.
 
@@ -418,7 +418,7 @@ JackalRouter использует **SOCKS5 UDP ASSOCIATE**:
 - **Что идёт в туннель:** соединения sing-box с прокси, ускоритель рукопожатия и пробы прокси — одним и тем же путём, чтобы проба не измеряла маршрут, которым боевой трафик не пойдёт.
 - **Что не идёт:** SSH, обновления с GitHub и прочий трафик коробки. AmneziaWG поднимается с `Table = off`, xray слушает только loopback.
 - **Что видят устройства:** пока прокси раздаётся — выходной IP по-прежнему IP прокси.
-- **Если прокси не раздаётся (нажат «Стоп»):** трафик устройств идёт не прямо в WAN, а в туннель, и выходной IP у них становится IP сервера Amnezia. DNS идёт тем же путём (`detour`), поэтому реальный адрес коробки не утекает. С выключенным туннелем «Стоп» по-прежнему означает прямой путь.
+- **Если прокси не раздаётся (нажат «Стоп»):** трафик устройств идёт не прямо в WAN, а в туннель, и выходной IP у них становится IP сервера Amnezia. DNS идёт тем же путём (`detour`), поэтому реальный адрес коробки не утекает. С выключенным туннелем «Стоп» по-прежнему означает прямой путь. В этом конфиге тот же диапазон FakeIP и тот же `cache_file`, что и в конфиге с прокси: адреса `198.18.x.x`, которые устройства закэшировали, пока раздавался прокси, по-прежнему разворачиваются в домены — без этого после переключения у устройств на несколько минут оставались мёртвые адреса.
 
 Для AmneziaWG установить один раз на коробке: `sudo add-apt-repository ppa:amnezia/ppa && sudo apt install amneziawg`.
 
