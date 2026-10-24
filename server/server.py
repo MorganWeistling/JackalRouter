@@ -511,7 +511,8 @@ def make_singbox_conf(ip: str, port: int, user: str, password: str,
     }
 
 
-def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = ()) -> dict:
+def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = (),
+                             tunnel_endpoint: str = "") -> dict:
     """Конфиг для режима БЕЗ прокси. Если включён туннель Amnezia, трафик
     устройств идёт в него (и IP у них будет от сервера Amnezia); иначе — прямо
     через WAN. DNS перехватывается TPROXY и резолвится тем же путём, что и трафик.
@@ -525,7 +526,16 @@ def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = (
     вида "accepted tcp:198.18.1.88:80", и у устройств «пропадал интернет», хотя
     и туннель, и DNS работали. Общий cache_file (store_fakeip) хранит ту же
     таблицу, что набралась в режиме с прокси, поэтому переключение в любую
-    сторону не рвёт уже открытые у устройств кэши."""
+    сторону не рвёт уже открытые у устройств кэши.
+
+    tunnel_endpoint — адрес сервера самого туннеля, и он обязан идти НАПРЯМУЮ.
+    Иначе петля, и она была на живой коробке: на устройстве 10.0.0.180 своя
+    Amnezia на тот же сервер, её соединения коробка заворачивала в собственный
+    туннель, xray шёл к тому же серверу снова — 26 000 установленных соединений,
+    65 531 дескриптор у sing-box и "too many open files" на КАЖДОЕ соединение,
+    то есть интернета не было ни у кого. Правило стоит и до, и после resolve:
+    устройство может прийти как на литерал IP, так и на свой закэшированный
+    FakeIP, который разворачивается только в resolve."""
     direct = {"type": "direct", "tag": "direct"}
     if routing_mark:
         direct["routing_mark"] = routing_mark       # AmneziaWG: метка → таблица 200
@@ -537,20 +547,55 @@ def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = (
                              "server": tunnel_socks_addr[0],
                              "server_port": int(tunnel_socks_addr[1])})
         final = dns_detour = "tunnel-out"
+
+    # Выход к серверу туннеля — всегда мимо туннеля. У AmneziaWG обычный direct
+    # помечен меткой и ушёл бы в awg0, поэтому для этого случая нужен отдельный
+    # аутбаунд без метки.
+    tunnel_in_use = bool(tunnel_socks_addr or routing_mark)
+    skip_out = ""
+    if tunnel_endpoint and tunnel_in_use:
+        skip_out = "wan-direct" if routing_mark else "direct"
+        if skip_out == "wan-direct":
+            outbounds.append({"type": "direct", "tag": "wan-direct"})
+    ep_is_ip = bool(tunnel_endpoint) and _is_ip_literal(tunnel_endpoint)
+
+    dns_servers = [{"type": "fakeip", "tag": "fakeip", "inet4_range": "198.18.0.0/15"}]
+    dns_rules = []
+    if skip_out and not ep_is_ip:
+        # Домен сервера туннеля резолвим мимо туннеля и БЕЗ FakeIP: иначе
+        # устройство пошло бы на 198.18.x.x, и правило-исключение по ip_cidr
+        # его бы не поймало.
+        dns_servers.append({"type": "tcp", "tag": "wan-dns", "server": DIRECT_DNS_IP})
+        dns_rules.append({"domain": [tunnel_endpoint], "server": "wan-dns"})
+    dns_rules += [
+        {"query_type": ["A"], "server": "fakeip"},
+        {"query_type": [64, 65], "action": "reject"},
+    ]
+
+    route_rules = [
+        {"action": "sniff"},
+        {"protocol": "dns", "action": "hijack-dns"},
+        {"ip_is_private": True, "outbound": "direct"},
+    ]
+    if skip_out:
+        key = "ip_cidr" if ep_is_ip else "domain"
+        value = [tunnel_endpoint + "/32"] if ep_is_ip else [tunnel_endpoint]
+        route_rules.append({key: value, "outbound": skip_out})
+    # Разворачивает 198.18.x.x обратно в домен и резолвит его ДО выбора
+    # аутбаунда — тем же резолвером, что и всё остальное.
+    route_rules.append({"action": "resolve", "strategy": "ipv4_only"})
+    if skip_out and ep_is_ip:
+        # resolve правила не завершает: после него адрес уже настоящий, и тот же
+        # фильтр ловит устройство, пришедшее на закэшированный FakeIP.
+        route_rules.append({"ip_cidr": [tunnel_endpoint + "/32"], "outbound": skip_out})
     return {
         "log": {"level": "info"},
         "dns": {
-            "servers": [
-                {"type": "fakeip", "tag": "fakeip", "inet4_range": "198.18.0.0/15"},
-                # Резолвер идёт тем же путём, что и трафик: иначе при включённом
-                # туннеле DNS утекал бы мимо него, с реального IP коробки.
-                {"type": "tcp", "tag": "direct-dns", "server": DIRECT_DNS_IP,
-                 "detour": dns_detour},
-            ],
-            "rules": [
-                {"query_type": ["A"], "server": "fakeip"},
-                {"query_type": [64, 65], "action": "reject"},
-            ],
+            # Резолвер идёт тем же путём, что и трафик: иначе при включённом
+            # туннеле DNS утекал бы мимо него, с реального IP коробки.
+            "servers": dns_servers + [{"type": "tcp", "tag": "direct-dns",
+                                       "server": DIRECT_DNS_IP, "detour": dns_detour}],
+            "rules": dns_rules,
             "final": "direct-dns",
             "strategy": "ipv4_only",
         },
@@ -563,15 +608,7 @@ def make_singbox_bypass_conf(routing_mark: int = 0, tunnel_socks_addr: tuple = (
         "outbounds": outbounds,
         "route": {
             "default_domain_resolver": "direct-dns",
-            "rules": [
-                {"action": "sniff"},
-                {"protocol": "dns", "action": "hijack-dns"},
-                {"ip_is_private": True, "outbound": "direct"},
-                # Разворачивает 198.18.x.x обратно в домен и резолвит его ДО
-                # выбора аутбаунда — тем же резолвером, что и всё остальное.
-                # Стоит последним, чтобы правила выше видели исходный адрес.
-                {"action": "resolve", "strategy": "ipv4_only"},
-            ],
+            "rules": route_rules,
             "final": final,
         },
         "experimental": {
@@ -685,11 +722,14 @@ def write_singbox_bypass_conf():
     раздаётся устройствам."""
     os.makedirs(os.path.dirname(SINGBOX_CONF), exist_ok=True)
     mark, tunnel_addr = awg_routing_mark(), tunnel_socks()
-    conf = make_singbox_bypass_conf(routing_mark=mark, tunnel_socks_addr=tunnel_addr)
+    endpoint = tunnel_endpoint_host()
+    conf = make_singbox_bypass_conf(routing_mark=mark, tunnel_socks_addr=tunnel_addr,
+                                    tunnel_endpoint=endpoint)
     with open(SINGBOX_CONF, "w") as f:
         json.dump(conf, f, indent=2)
     log.info(f"Записан {SINGBOX_CONF}  (bypass режим, прокси отключен, "
-             f"туннель={'xray' if tunnel_addr else ('awg' if mark else 'нет')})")
+             f"туннель={'xray' if tunnel_addr else ('awg' if mark else 'нет')}"
+             f"{', мимо туннеля: ' + endpoint if endpoint else ''})")
 
 
 # ── iptables (TProxy) ─────────────────────────────────────────────────────────
@@ -2366,6 +2406,29 @@ def tunnel_kind() -> str:
     if not awg_enabled():
         return ""
     return profile_kind(read_state().get("awg_profile", ""))
+
+
+def tunnel_endpoint_host() -> str:
+    """Адрес сервера самого туннеля (куда ходит awg0 или xray). Трафик к нему
+    НЕЛЬЗЯ заворачивать в туннель: получится петля (см. make_singbox_bypass_conf).
+    Пусто, если туннель выключен или адрес из профиля не прочитался."""
+    name = read_state().get("awg_profile", "")
+    if not awg_enabled():
+        return ""
+    kind = profile_kind(name)
+    try:
+        if kind == "awg":
+            with open(awg_profile_path(name), encoding="utf-8") as f:
+                ep = awg_summary(f.read())["endpoint"]
+        elif kind == "xray":
+            with open(xray_profile_path(name), encoding="utf-8") as f:
+                ep = xray_summary(json.load(f))["endpoint"]
+        else:
+            return ""
+    except Exception:
+        return ""
+    host = ep.rsplit(":", 1)[0].strip("[]") if ep else ""
+    return "" if host in ("", "?") else host
 
 
 def tunnel_socks() -> tuple:
