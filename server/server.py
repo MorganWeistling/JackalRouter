@@ -734,6 +734,10 @@ def write_singbox_bypass_conf():
 
 # ── iptables (TProxy) ─────────────────────────────────────────────────────────
 
+# Куда из LAN можно напрямую, мимо прокси: локальные сети и multicast.
+LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "224.0.0.0/4")
+
+
 def apply_iptables():
     log.info(f"Настраиваю iptables TProxy на интерфейсе {INT_IFACE}…")
 
@@ -785,6 +789,27 @@ def apply_iptables():
         # Привязка к LAN-интерфейсу
         f"iptables -t mangle -D PREROUTING -i {INT_IFACE} -j SING_BOX 2>/dev/null || true",
         f"iptables -t mangle -A PREROUTING -i {INT_IFACE} -j SING_BOX",
+
+        # Утечка в обход прокси: TPROXY забирает только TCP и UDP, а всё прочее
+        # из LAN в интернет — ICMP (ping, traceroute), GRE, ESP… — шло через
+        # FORWARD прямо в WAN, с настоящим IP. Приложение могло пингануть свой
+        # сервер и увидеть реальный адрес и задержку.
+        # Эхо-запрос в интернет отвечает сама коробка (REDIRECT на адрес
+        # LAN-интерфейса): ping не ломается, и технический роутер, который
+        # проверяет интернет пингом 8.8.8.8, не решит, что связи нет.
+        "iptables -t nat -N JACKAL_PING 2>/dev/null || true",
+        "iptables -t nat -F JACKAL_PING",
+        *(f"iptables -t nat -A JACKAL_PING -d {net} -j RETURN" for net in LAN_NETS),
+        "iptables -t nat -A JACKAL_PING -p icmp --icmp-type echo-request -j REDIRECT",
+        f"iptables -t nat -D PREROUTING -i {INT_IFACE} -j JACKAL_PING 2>/dev/null || true",
+        f"iptables -t nat -I PREROUTING 1 -i {INT_IFACE} -j JACKAL_PING",
+        # Остальное не-TCP/UDP из LAN в интернет — DROP. Локальные сети доступны.
+        "iptables -N JACKAL_NOLEAK 2>/dev/null || true",
+        "iptables -F JACKAL_NOLEAK",
+        *(f"iptables -A JACKAL_NOLEAK -d {net} -j RETURN" for net in LAN_NETS),
+        "iptables -A JACKAL_NOLEAK -j DROP",
+        f"iptables -D FORWARD -i {INT_IFACE} -j JACKAL_NOLEAK 2>/dev/null || true",
+        f"iptables -I FORWARD 1 -i {INT_IFACE} -j JACKAL_NOLEAK",
 
         # MASQUERADE
         "iptables -t nat -C POSTROUTING -j MASQUERADE 2>/dev/null || "

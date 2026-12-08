@@ -219,7 +219,7 @@ dhcp-range=${DHCP_FROM},${DHCP_TO},255.255.255.0,12h
 dhcp-option=3,${LAN_IP}
 dhcp-option=6,8.8.8.8
 server=8.8.8.8
-server=8.4.4.4
+server=8.8.4.4
 no-resolv
 EOF
 ok "DHCP + DNS конфиг записан (диапазон ${DHCP_FROM}–${DHCP_TO})"

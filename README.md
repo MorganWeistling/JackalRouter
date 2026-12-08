@@ -48,6 +48,7 @@ Technical Router  (WAN = DHCP from 10.0.0.1)
 3. For TCP: sing-box opens a SOCKS5 CONNECT tunnel to the proxy through the built-in **fast relay** (`127.0.0.1:7894`, part of `server.py`), which sends greeting, login, CONNECT and the client's first bytes to the proxy in one packet: ~320 ms less per new connection at ~100 ms RTT. It is enabled only for proxies that pass a pipelining probe; the others use sing-box's own step-by-step handshake
 4. For UDP (QUIC, STUN, etc.): sing-box uses **SOCKS5 UDP ASSOCIATE** — the proxy forwards UDP datagrams, so QUIC/HTTP3 reaches the destination through the proxy IP
 5. IPv6 → `ip6tables FORWARD DROP`
+6. Anything else from the LAN to the internet (ICMP, GRE, ESP…) never leaves through the WAN: ping is answered by the box itself (`JACKAL_PING`, `REDIRECT`), everything else is dropped (`JACKAL_NOLEAK`). Local networks stay reachable
 
 ### How FakeIP works
 
@@ -378,6 +379,7 @@ Ubuntu-ноутбук  ◄──────── LAN ────────�
 3. Для TCP: sing-box открывает SOCKS5 CONNECT тоннель к прокси через встроенный **ускоритель рукопожатия** (`127.0.0.1:7894`, часть `server.py`). Он отправляет прокси приветствие, логин, CONNECT и первые данные клиента одним пакетом: при RTT ~100 мс это примерно на 320 мс быстрее на каждое новое соединение. Включается только для прокси, прошедших пробу; остальные работают на обычном пошаговом рукопожатии sing-box
 4. Для UDP (QUIC, STUN и др.): sing-box использует **SOCKS5 UDP ASSOCIATE** — прокси транзитирует UDP-датаграммы, QUIC/HTTP3 доходит до назначения через IP прокси
 5. IPv6 → `ip6tables FORWARD DROP`
+6. Всё остальное из LAN в интернет (ICMP, GRE, ESP…) через WAN не выходит: на ping отвечает сама коробка (`JACKAL_PING`, `REDIRECT`), прочее отбрасывается (`JACKAL_NOLEAK`). Локальные сети доступны
 
 ### Как работает FakeIP
 
